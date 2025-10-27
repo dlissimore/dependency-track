@@ -33,12 +33,15 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import org.apache.commons.lang3.StringUtils;
 import org.dependencytrack.auth.Permissions;
+import org.dependencytrack.event.PolicyEvaluationEvent;
+import org.dependencytrack.model.Component;
 import org.dependencytrack.model.Policy;
 import org.dependencytrack.model.Project;
 import org.dependencytrack.model.Tag;
 import org.dependencytrack.model.validation.ValidUuid;
 import org.dependencytrack.persistence.QueryManager;
 import org.dependencytrack.resources.v1.openapi.PaginatedApi;
+import alpine.event.framework.Event;
 
 import jakarta.validation.Validator;
 import jakarta.ws.rs.Consumes;
@@ -409,6 +412,191 @@ public class PolicyResource extends AlpineResource {
                 return Response.ok(policy).build();
             }
             return Response.status(Response.Status.NOT_MODIFIED).build();
+        }
+    }
+
+    @POST
+    @Path("/component/{uuid}/evaluate")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(
+            summary = "Triggers policy evaluation for a specific component",
+            description = "<p>Manually triggers policy evaluation for the specified component. " +
+                         "This will re-evaluate all applicable policies against the component and " +
+                         "create, update, or remove policy violations as needed.</p>" +
+                         "<p>Requires permission <strong>POLICY_MANAGEMENT</strong></p>"
+    )
+    @ApiResponses(value = {
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Policy evaluation triggered successfully"
+            ),
+            @ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "Access to the specified component's project is forbidden"
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "The component could not be found"
+            )
+    })
+    @PermissionRequired(Permissions.Constants.POLICY_MANAGEMENT)
+    public Response evaluateComponent(
+            @Parameter(
+                    description = "The UUID of the component to evaluate",
+                    schema = @Schema(type = "string", format = "uuid"),
+                    required = true
+            )
+            @PathParam("uuid") @ValidUuid String uuid) {
+
+        try (QueryManager qm = new QueryManager(getAlpineRequest())) {
+            final Component component = qm.getObjectByUuid(Component.class, uuid);
+
+            if (component != null) {
+                // Check if the user has access to the component's project
+                if (qm.hasAccess(super.getPrincipal(), component.getProject())) {
+                    // Detach the project from the persistence context
+                    final Project detachedProject = qm.getPersistenceManager().detachCopy(component.getProject());
+
+                    // Create and dispatch the policy evaluation event
+                    final PolicyEvaluationEvent event = new PolicyEvaluationEvent(component)
+                            .project(detachedProject);
+                    Event.dispatch(event);
+
+                    return Response.ok().build();
+                } else {
+                    return Response.status(Response.Status.FORBIDDEN)
+                            .entity("Access to the specified component's project is forbidden")
+                            .build();
+                }
+            } else {
+                return Response.status(Response.Status.NOT_FOUND)
+                        .entity("The component could not be found.")
+                        .build();
+            }
+        }
+    }
+
+    @POST
+    @Path("/project/{uuid}/evaluate")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(
+            summary = "Triggers policy evaluation for all components in a project",
+            description = "<p>Manually triggers policy evaluation for all components in the " +
+                         "specified project. This will re-evaluate all applicable policies " +
+                         "against all components and create, update, or remove policy violations " +
+                         "as needed.</p>" +
+                         "<p>For large projects with many components, this operation may take " +
+                         "some time to complete. The evaluation runs asynchronously.</p>" +
+                         "<p>Requires permission <strong>POLICY_MANAGEMENT</strong></p>"
+    )
+    @ApiResponses(value = {
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Policy evaluation triggered successfully"
+            ),
+            @ApiResponse(responseCode = "401", description = "Unauthorized"),
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "Access to the specified project is forbidden"
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "The project could not be found"
+            )
+    })
+    @PermissionRequired(Permissions.Constants.POLICY_MANAGEMENT)
+    public Response evaluateProject(
+            @Parameter(
+                    description = "The UUID of the project to evaluate",
+                    schema = @Schema(type = "string", format = "uuid"),
+                    required = true
+            )
+            @PathParam("uuid") @ValidUuid String uuid) {
+
+        try (QueryManager qm = new QueryManager(getAlpineRequest())) {
+            final Project project = qm.getObjectByUuid(Project.class, uuid);
+
+            if (project != null) {
+                // Check if the user has access to the project
+                if (qm.hasAccess(super.getPrincipal(), project)) {
+                    // Get all components for the project
+                    final List<Component> components = qm.getAllComponents(project);
+
+                    // Detach the project from the persistence context so it can be safely
+                    // used in the asynchronous evaluation task
+                    final Project detachedProject = qm.getPersistenceManager().detachCopy(project);
+
+                    // Create and dispatch the policy evaluation event
+                    final PolicyEvaluationEvent event = new PolicyEvaluationEvent(components)
+                            .project(detachedProject);
+                    Event.dispatch(event);
+
+                    return Response.ok().build();
+                } else {
+                    return Response.status(Response.Status.FORBIDDEN)
+                            .entity("Access to the specified project is forbidden")
+                            .build();
+                }
+            } else {
+                return Response.status(Response.Status.NOT_FOUND)
+                        .entity("The project could not be found.")
+                        .build();
+            }
+        }
+    }
+
+    @POST
+    @Path("/portfolio/evaluate")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    @Operation(
+            summary = "Triggers policy evaluation for all projects in the portfolio",
+            description = "<p><strong>WARNING:</strong> This operation can be very resource-intensive " +
+                         "for large portfolios with many projects and components. It will trigger " +
+                         "policy evaluation for every project in your portfolio.</p>" +
+                         "<p>Each project's evaluation runs asynchronously and independently. " +
+                         "This operation may take a significant amount of time to complete for " +
+                         "large portfolios.</p>" +
+                         "<p>Consider using the project-specific evaluation endpoint for targeted " +
+                         "re-evaluation instead.</p>" +
+                         "<p>Requires permission <strong>PORTFOLIO_MANAGEMENT</strong></p>"
+    )
+    @ApiResponses(value = {
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Portfolio-wide policy evaluation triggered successfully"
+            ),
+            @ApiResponse(responseCode = "401", description = "Unauthorized")
+    })
+    @PermissionRequired(Permissions.Constants.PORTFOLIO_MANAGEMENT)
+    public Response evaluatePortfolio() {
+        try (QueryManager qm = new QueryManager(getAlpineRequest())) {
+            // Get all active projects
+            final PaginatedResult result = qm.getProjects(false);
+
+            // Trigger evaluation for each project separately
+            // This approach is better than one massive evaluation because:
+            // 1. Projects can be evaluated concurrently (different locks)
+            // 2. Failure in one project doesn't affect others
+            // 3. Each project's metrics are updated independently
+            for (final Project project : result.getList(Project.class)) {
+                // Only evaluate if user has access to the project
+                if (qm.hasAccess(super.getPrincipal(), project)) {
+                    final List<Component> components = qm.getAllComponents(project);
+
+                    // Detach the project from the persistence context
+                    final Project detachedProject = qm.getPersistenceManager().detachCopy(project);
+
+                    final PolicyEvaluationEvent event = new PolicyEvaluationEvent(components)
+                            .project(detachedProject);
+                    Event.dispatch(event);
+                }
+            }
+
+            return Response.ok().build();
         }
     }
 }

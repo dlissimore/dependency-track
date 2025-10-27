@@ -22,6 +22,7 @@ package org.dependencytrack.resources.v1;
 import alpine.common.util.UuidUtil;
 import alpine.server.filters.ApiFilter;
 import alpine.server.filters.AuthenticationFilter;
+import alpine.server.filters.AuthorizationFilter;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonObject;
 import jakarta.ws.rs.client.Entity;
@@ -29,12 +30,21 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import org.dependencytrack.JerseyTestExtension;
 import org.dependencytrack.ResourceTest;
+import org.dependencytrack.auth.Permissions;
+import org.dependencytrack.event.PolicyEvaluationEvent;
 import org.dependencytrack.model.Component;
 import org.dependencytrack.model.Policy;
 import org.dependencytrack.model.PolicyCondition;
 import org.dependencytrack.model.PolicyViolation;
 import org.dependencytrack.model.Project;
 import org.dependencytrack.model.Tag;
+import org.dependencytrack.tasks.PolicyEvaluationTask;
+import alpine.persistence.PaginatedResult;
+
+import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.glassfish.jersey.server.ResourceConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -51,10 +61,13 @@ class PolicyResourceTest extends ResourceTest {
     public static JerseyTestExtension jersey = new JerseyTestExtension(
             () -> new ResourceConfig(PolicyResource.class)
                     .register(ApiFilter.class)
-                    .register(AuthenticationFilter.class));
+                    .register(AuthenticationFilter.class)
+                    .register(AuthorizationFilter.class));
 
     @Test
     void getPoliciesTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         for (int i = 0; i < 1000; i++) {
             qm.createPolicy("policy" + i, Policy.Operator.ANY, Policy.ViolationState.INFO);
         }
@@ -75,6 +88,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void getPolicyByUuidTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
 
         final Response response = jersey.target(V1_POLICY + "/" + policy.getUuid())
@@ -92,6 +107,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void createPolicyTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = new Policy();
         policy.setName("policy");
         policy.setOperator(Policy.Operator.ANY);
@@ -115,6 +132,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void createPolicySpecifyOperatorAndViolationStateTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = new Policy();
         policy.setName("policy");
         policy.setOperator(Policy.Operator.ALL);
@@ -138,6 +157,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void createPolicyUseDefaultValueTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = new Policy();
         policy.setName("policy");
 
@@ -159,6 +180,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void updatePolicyTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
 
         policy.setViolationState(Policy.ViolationState.FAIL);
@@ -180,6 +203,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void deletePolicyTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
 
         final Response response = jersey.target(V1_POLICY + "/" + policy.getUuid())
@@ -196,6 +221,8 @@ class PolicyResourceTest extends ResourceTest {
      */
     @Test
     void deletePolicyCascadingTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Project project = qm.createProject("Acme Application", null, null, null, null, null, true, false);
 
         Component component = new Component();
@@ -226,6 +253,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void addProjectToPolicyTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
         final Project project = qm.createProject("Acme Application", null, null, null, null, null, true, false);
 
@@ -243,6 +272,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void addProjectToPolicyProjectAlreadyAddedTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
         final Project project = qm.createProject("Acme Application", null, null, null, null, null, true, false);
 
@@ -259,6 +290,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void removeProjectFromPolicyTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
         final Project project = qm.createProject("Acme Application", null, null, null, null, null, true, false);
 
@@ -275,6 +308,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void removeProjectFromPolicyProjectAlreadyRemovedTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
         final Project project = qm.createProject("Acme Application", null, null, null, null, null, true, false);
 
@@ -288,6 +323,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void addTagToPolicyTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
         final Tag tag = qm.createTag("Policy Tag");
 
@@ -305,6 +342,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void addTagToPolicyTagAlreadyAddedTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
         final Tag tag = qm.createTag("Policy Tag");
 
@@ -320,6 +359,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void removeTagFromPolicyTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
         final Tag tag = qm.createTag("Policy Tag");
 
@@ -335,6 +376,8 @@ class PolicyResourceTest extends ResourceTest {
 
     @Test
     void removeTagFromPolicyTagDoesNotExistTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
         final Policy policy = qm.createPolicy("policy", Policy.Operator.ANY, Policy.ViolationState.INFO);
         final Tag tag = qm.createTag("Policy Tag");
 
@@ -344,5 +387,397 @@ class PolicyResourceTest extends ResourceTest {
                 .delete();
 
         assertThat(response.getStatus()).isEqualTo(304);
+    }
+
+    // Manual Policy Evaluation Tests
+
+    @Test
+    void evaluateComponentTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Project project = qm.createProject("Test Project", null, "1.0", null, null, null, true, false);
+
+        Component component = new Component();
+        component.setProject(project);
+        component.setName("Test Component");
+        component.setVersion("1.0.0");
+        component = qm.createComponent(component, false);
+
+        final Response response = jersey.target(V1_POLICY + "/component/" + component.getUuid() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.hasEntity()).isFalse();
+    }
+
+    @Test
+    void evaluateComponentNotFoundTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Response response = jersey.target(V1_POLICY + "/component/" + java.util.UUID.randomUUID() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(getPlainTextBody(response)).contains("component could not be found");
+    }
+
+    @Test
+    void evaluateComponentInvalidUuidTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Response response = jersey.target(V1_POLICY + "/component/invalid-uuid/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(400);
+    }
+
+    @Test
+    void evaluateProjectTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Project project = qm.createProject("Test Project", null, "1.0", null, null, null, true, false);
+
+        // Create some components for the project
+        for (int i = 0; i < 3; i++) {
+            Component component = new Component();
+            component.setProject(project);
+            component.setName("Component " + i);
+            component.setVersion("1.0.0");
+            qm.createComponent(component, false);
+        }
+
+        final Response response = jersey.target(V1_POLICY + "/project/" + project.getUuid() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.hasEntity()).isFalse();
+    }
+
+    @Test
+    void evaluateProjectNotFoundTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Response response = jersey.target(V1_POLICY + "/project/" + java.util.UUID.randomUUID() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(getPlainTextBody(response)).contains("project could not be found");
+    }
+
+    @Test
+    void evaluateProjectInvalidUuidTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Response response = jersey.target(V1_POLICY + "/project/invalid-uuid/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(400);
+    }
+
+    @Test
+    void evaluateProjectEmptyTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        // Test project with no components
+        final Project project = qm.createProject("Empty Project", null, "1.0", null, null, null, true, false);
+
+        final Response response = jersey.target(V1_POLICY + "/project/" + project.getUuid() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.hasEntity()).isFalse();
+    }
+
+    @Test
+    void evaluatePortfolioTest() {
+        initializeWithPermissions(Permissions.PORTFOLIO_MANAGEMENT);
+
+        // Create multiple projects with components
+        for (int i = 0; i < 3; i++) {
+            final Project project = qm.createProject("Project " + i, null, "1.0", null, null, null, true, false);
+
+            Component component = new Component();
+            component.setProject(project);
+            component.setName("Component " + i);
+            component.setVersion("1.0.0");
+            qm.createComponent(component, false);
+        }
+
+        final Response response = jersey.target(V1_POLICY + "/portfolio/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.hasEntity()).isFalse();
+    }
+
+    @Test
+    void evaluatePortfolioEmptyTest() {
+        initializeWithPermissions(Permissions.PORTFOLIO_MANAGEMENT);
+
+        // Test with no projects (or only the default test data)
+        final Response response = jersey.target(V1_POLICY + "/portfolio/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.hasEntity()).isFalse();
+    }
+
+    // Permission Tests
+
+    @Test
+    void evaluateComponentWithoutPermissionTest() {
+        // Create test data
+        final Project project = qm.createProject("Test Project", null, "1.0", null, null, null, true, false);
+        Component component = new Component();
+        component.setProject(project);
+        component.setName("Test Component");
+        component = qm.createComponent(component, false);
+
+        // Try to evaluate without POLICY_MANAGEMENT permission
+        final Response response = jersey.target(V1_POLICY + "/component/" + component.getUuid() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void evaluateComponentWithPermissionTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Project project = qm.createProject("Test Project", null, "1.0", null, null, null, true, false);
+        Component component = new Component();
+        component.setProject(project);
+        component.setName("Test Component");
+        component = qm.createComponent(component, false);
+
+        final Response response = jersey.target(V1_POLICY + "/component/" + component.getUuid() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void evaluateProjectWithoutPermissionTest() {
+        final Project project = qm.createProject("Test Project", null, "1.0", null, null, null, true, false);
+
+        // Try to evaluate without POLICY_MANAGEMENT permission
+        final Response response = jersey.target(V1_POLICY + "/project/" + project.getUuid() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void evaluateProjectWithPermissionTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Project project = qm.createProject("Test Project", null, "1.0", null, null, null, true, false);
+
+        final Response response = jersey.target(V1_POLICY + "/project/" + project.getUuid() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void evaluatePortfolioWithoutPermissionTest() {
+        // Try to evaluate without PORTFOLIO_MANAGEMENT permission
+        final Response response = jersey.target(V1_POLICY + "/portfolio/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void evaluatePortfolioWithPermissionTest() {
+        initializeWithPermissions(Permissions.PORTFOLIO_MANAGEMENT);
+
+        final Response response = jersey.target(V1_POLICY + "/portfolio/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void evaluatePortfolioWithWrongPermissionTest() {
+        // Try with POLICY_MANAGEMENT instead of PORTFOLIO_MANAGEMENT
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        final Response response = jersey.target(V1_POLICY + "/portfolio/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        assertThat(response.getStatus()).isEqualTo(403);
+    }
+
+    // Integration Tests
+
+    /**
+     * End-to-end workflow test: Create policy → Create components → Trigger evaluation → Verify violations
+     */
+    @Test
+    void evaluateProjectEndToEndWorkflowTest() {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        // Step 1: Create a project with components
+        final Project project = qm.createProject("Integration Test Project", null, "1.0", null, null, null, true, false);
+
+        final List<Component> components = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Component component = new Component();
+            component.setProject(project);
+            component.setName("test-component-" + i);
+            component.setVersion("1.0." + i);
+            component.setGroup("org.example");
+            component = qm.createComponent(component, false);
+            components.add(component);
+        }
+
+        // Step 2: Create a policy with a condition that will match our components
+        final Policy policy = qm.createPolicy("Integration Test Policy", Policy.Operator.ANY, Policy.ViolationState.FAIL);
+        final PolicyCondition condition = qm.createPolicyCondition(
+                policy,
+                PolicyCondition.Subject.COORDINATES,
+                PolicyCondition.Operator.MATCHES,
+                "{ 'group': 'org.example', 'name': '*', 'version': '*' }"
+        );
+
+        // Step 3: Trigger manual policy evaluation via API endpoint
+        final Response response = jersey.target(V1_POLICY + "/project/" + project.getUuid() + "/evaluate")
+                .request()
+                .header(X_API_KEY, apiKey)
+                .post(Entity.json(""));
+
+        // Step 4: Verify the API call succeeded
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.hasEntity()).isFalse();
+
+        // Step 5: Process the event (simulating the PolicyEvaluationTask)
+        final PolicyEvaluationEvent event = new PolicyEvaluationEvent(components).project(project);
+        final PolicyEvaluationTask task = new PolicyEvaluationTask();
+        task.inform(event);
+
+        // Step 6: Verify policy violations were created
+        final PaginatedResult violationsResult = qm.getPolicyViolations(project, false);
+        assertThat(violationsResult.getTotal()).isGreaterThan(0);
+
+        // Step 7: Verify violations are for our components
+        final List<PolicyViolation> violations = violationsResult.getList(PolicyViolation.class);
+        assertThat(violations).isNotEmpty();
+        assertThat(violations.get(0).getPolicyCondition().getPolicy().getName()).isEqualTo("Integration Test Policy");
+    }
+
+    /**
+     * Concurrency test: Trigger evaluations on multiple projects simultaneously
+     */
+    @Test
+    void evaluateMultipleProjectsConcurrentlyTest() throws InterruptedException {
+        initializeWithPermissions(Permissions.POLICY_MANAGEMENT);
+
+        // Create multiple projects with components
+        final int projectCount = 5;
+        final List<Project> projects = new ArrayList<>();
+
+        for (int i = 0; i < projectCount; i++) {
+            final Project project = qm.createProject("Concurrent Project " + i, null, "1.0", null, null, null, true, false);
+
+            // Add components to each project
+            for (int j = 0; j < 3; j++) {
+                Component component = new Component();
+                component.setProject(project);
+                component.setName("Component " + j);
+                component.setVersion("1.0." + j);
+                qm.createComponent(component, false);
+            }
+
+            projects.add(project);
+        }
+
+        // Use CountDownLatch to coordinate concurrent API calls
+        final CountDownLatch startLatch = new CountDownLatch(1);
+        final CountDownLatch completionLatch = new CountDownLatch(projectCount);
+        final AtomicInteger successCount = new AtomicInteger(0);
+        final AtomicInteger failureCount = new AtomicInteger(0);
+
+        // Launch concurrent threads to trigger evaluation for each project
+        final List<Thread> threads = new ArrayList<>();
+        for (final Project project : projects) {
+            final Thread thread = new Thread(() -> {
+                try {
+                    // Wait for all threads to be ready
+                    startLatch.await();
+
+                    // Trigger evaluation
+                    final Response response = jersey.target(V1_POLICY + "/project/" + project.getUuid() + "/evaluate")
+                            .request()
+                            .header(X_API_KEY, apiKey)
+                            .post(Entity.json(""));
+
+                    // Track success/failure
+                    if (response.getStatus() == 200) {
+                        successCount.incrementAndGet();
+                    } else {
+                        failureCount.incrementAndGet();
+                    }
+
+                    response.close();
+                } catch (Exception e) {
+                    failureCount.incrementAndGet();
+                } finally {
+                    completionLatch.countDown();
+                }
+            });
+            threads.add(thread);
+            thread.start();
+        }
+
+        // Release all threads simultaneously
+        startLatch.countDown();
+
+        // Wait for all threads to complete (with timeout)
+        final boolean completed = completionLatch.await(30, TimeUnit.SECONDS);
+
+        // Verify all threads completed
+        assertThat(completed).isTrue();
+
+        // Verify all evaluations succeeded
+        assertThat(successCount.get()).isEqualTo(projectCount);
+        assertThat(failureCount.get()).isEqualTo(0);
+
+        // Verify no exceptions were thrown
+        for (Thread thread : threads) {
+            thread.join(1000); // Wait for thread cleanup
+        }
     }
 }
